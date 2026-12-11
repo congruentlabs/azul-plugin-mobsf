@@ -282,14 +282,7 @@ class MobSF:
         logger.info(f"File uploaded successfully with hash: {response_data.get('hash')}")
 
         # Step 4: Initiate the scan
-        scan_response = self.client.post(
-            "/scan",
-            data={
-                "hash": response_data.get("hash"),
-                "scan_type": response_data.get("scan_type"),
-                "file_name": response_data.get("file_name"),
-            },
-        )
+        scan_response = self.client.post("/scan", data={"hash": response_data["hash"]})
         _check_error(scan_response, "initiating scan")
 
         if scan_response.status_code != 200:
@@ -298,10 +291,10 @@ class MobSF:
         logger.info(f"Scan initiated for hash: {response_data.get('hash')}")
         return response_data, False  # Just uploaded and initiated scan, need to wait for completion
 
-    def wait_for_completion(self, task_data: Dict[str, Any]) -> None:
+    def wait_for_completion(self, task_data: Dict[str, Any]) -> dict:
         """Wait until the specified MobSF scan is completed.
 
-        Polls /scan_logs and waits for "Saving to Database" status.
+        Polls scan logs and returns the report once MobSF has saved it.
         Raises MobSFError if the scan times out or fails.
         """
         file_hash = task_data.get("hash")
@@ -315,11 +308,9 @@ class MobSF:
             scan_status = self._check_scan_status(file_hash)
 
             if scan_status == "completed":
-                logger.info("Scan completed successfully (Saving to Database)")
-                break
-            elif scan_status == "in_progress":
-                # Continue waiting
-                pass
+                report = self._fetch_job_report(file_hash)
+                if report is not None:
+                    return report
             elif scan_status is None:
                 # No scan logs found - this is unusual after upload, but continue waiting
                 logger.warning(f"No scan logs found for hash {file_hash}, scan may be starting")
@@ -332,13 +323,12 @@ class MobSF:
             logger.info(f"Waiting for scan to complete ({time_waited}s)")
             time.sleep(self.cfg.poll_interval)
 
-    def fetch_job_report(self, task_data: Dict[str, Any]) -> dict:
-        """Fetch the MobSF JSON report for a given task as a python dict."""
-        file_hash = task_data.get("hash")
-        if not file_hash:
-            raise MobSFError("Task data missing file hash")
-
+    def _fetch_job_report(self, file_hash: str) -> dict | None:
+        """Fetch the JSON report or return None while MobSF is saving it."""
         response = self.client.post("/report_json", data={"hash": file_hash})
+        if response.status_code == 404 and response.headers.get("content-type", "").startswith("application/json"):
+            if response.json() == {"report": "Report not Found"}:
+                return None
         _check_error(response, "while fetching job report")
 
         report_data = response.json()

@@ -4,6 +4,65 @@ from .common import MOBSF_FAKE_IPA_RECORD_URL, BaseMobSFTest, load_test_data, ma
 
 
 class TestIOS(BaseMobSFTest):
+    def test_mobsf_4_7_1_ipa_report(self):
+        report = {
+            "app_name": "TestApp",
+            "app_type": "Objective C",
+            "file_name": "test.ipa",
+            "size": "2MB",
+            "app_version": "1.0.0",
+            "build": "1",
+            "bundle_id": "com.test.app",
+            "min_os_version": "13.0",
+            "platform": "iphoneos",
+            "sdk_name": "iphoneos17.0",
+            "permissions": {
+                "NSCameraUsageDescription": {
+                    "status": "dangerous",
+                    "reason": "Take photos",
+                    "description": "Camera access",
+                }
+            },
+            "appsec": {
+                "warning": [
+                    {"title": "App Transport Security", "section": "network", "description": "ATS is disabled"}
+                ],
+                "security_score": 89,
+            },
+        }
+        self.httpx_mock.add_response(method="POST", url="http://localhost/api/v1/report_json", json=report)
+
+        data = make_fake_ipa()
+        result = self.do_execution(
+            data_in=[("content", data)],
+            config={**self.PLUGIN_TO_TEST_CONFIG, "filter_data_types": {"content": ["archive/zip", "ios/ipa"]}},
+            no_multiprocessing=True,
+        )
+
+        expected_features = {
+            "app_name": [FV("TestApp")],
+            "app_type": [FV("Objective C")],
+            "bundle_id": [FV("com.test.app")],
+            "file_name": [FV("test.ipa")],
+            "file_size": [FV("2MB")],
+            "manifest_findings": [FV("App Transport Security: ATS is disabled")],
+            "min_version": [FV("13.0")],
+            "mobsf_record_url": [FV(MOBSF_FAKE_IPA_RECORD_URL)],
+            "permissions": [FV("NSCameraUsageDescription (dangerous): Take photos - Camera access")],
+            "sdk_name": [FV("iphoneos17.0")],
+            "security_score": [FV(89)],
+            "target_version": [FV("iphoneos")],
+            "version_code": [FV("1")],
+            "version_name": [FV("1.0.0")],
+        }
+        self.assertJobResult(
+            result,
+            JobResult(
+                state=State(State.Label.COMPLETED),
+                events=[Event(sha256=DATA_HASH(data).hexdigest(), features=expected_features)],
+            ),
+        )
+
     def test_ipa_analysis(self):
         dummy_ipa_report = {
             "app_name": "TestApp",
@@ -33,7 +92,12 @@ class TestIOS(BaseMobSFTest):
             url="http://localhost/api/v1/upload",
             json={"hash": file_hash, "scan_type": "ipa", "file_name": "test.ipa"},
         )
-        self.httpx_mock.add_response(method="POST", url="http://localhost/api/v1/scan", json={"status": "success"})
+        self.httpx_mock.add_response(
+            method="POST",
+            url="http://localhost/api/v1/scan",
+            match_content=f"hash={file_hash}".encode(),
+            json={"status": "success"},
+        )
         self.httpx_mock.add_response(
             method="POST",
             url="http://localhost/api/v1/scan_logs",

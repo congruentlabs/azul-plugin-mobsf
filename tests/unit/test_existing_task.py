@@ -51,6 +51,19 @@ class TestExistingTask(BaseMobSFTest):
             json={"logs": [{"timestamp": "2025-12-15 00:31:10", "status": "Saving to Database", "exception": None}]},
         )
 
+        # MobSF logs the save before the JSON report is available.
+        self.httpx_mock.add_response(
+            method="POST",
+            url="http://localhost/api/v1/report_json",
+            status_code=404,
+            json={"report": "Report not Found"},
+        )
+        self.httpx_mock.add_response(
+            method="POST",
+            url="http://localhost/api/v1/scan_logs",
+            json={"logs": [{"timestamp": "2025-12-15 00:31:10", "status": "Saving to Database", "exception": None}]},
+        )
+
         # 4. Fetch final report
         self.httpx_mock.add_response(method="POST", url="http://localhost/api/v1/report_json", json=dummy_apk_report)
 

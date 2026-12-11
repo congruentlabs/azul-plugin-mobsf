@@ -2,6 +2,9 @@
 
 Plugin for analyzing mobile applications using MobSF.
 
+The plugin targets [MobSF 4.7.1](https://github.com/MobSF/Mobile-Security-Framework-MobSF/releases/tag/v4.7.1).
+The lockfile uses Azul Runner 13.0.109 and Azul Bedrock 13.0.86.
+
 ## Features
 
 - Analyzes Android APK and iOS IPA files

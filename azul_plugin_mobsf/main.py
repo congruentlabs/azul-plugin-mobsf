@@ -18,12 +18,12 @@ from .mobsf import MobSF, MobSFError
 
 (ftInt, ftFloat, ftStr) = (FeatureType.Integer, FeatureType.Float, FeatureType.String)
 logger = logging.getLogger(__name__)
-IOS_APP_TYPES = {"ipa", "ios", "swift", "objective-c", "objective_c"}
+IOS_APP_TYPES = {"ipa", "ios", "swift", "objective c", "objective-c", "objective_c"}
 
 
 def is_ios_report(mobsf_report: dict) -> bool:
     """Return whether a MobSF report describes an iOS application."""
-    return mobsf_report.get("app_type", "").lower() in IOS_APP_TYPES
+    return "bundle_id" in mobsf_report or (mobsf_report.get("app_type") or "").lower() in IOS_APP_TYPES
 
 
 def mobsf_record_url(base_url: str, file_hash: str, mobsf_report: dict) -> str:
@@ -35,7 +35,7 @@ def mobsf_record_url(base_url: str, file_hash: str, mobsf_report: dict) -> str:
 class AzulPluginMobSF(BinaryPlugin):
     """Submit binaries to MobSF static analysis."""
 
-    VERSION = "2025.02.12"
+    VERSION = "2026.12.11"
     SETTINGS = add_settings(
         filter_data_types={
             "content": [
@@ -147,12 +147,21 @@ class AzulPluginMobSF(BinaryPlugin):
         # If scan is not complete, wait for it
         if not is_complete:
             logger.info("Waiting for MobSF scan to complete...")
-            mobsf.wait_for_completion(mobsf_task)
-            mobsf_report = mobsf.fetch_job_report(mobsf_task)
+            mobsf_report = mobsf.wait_for_completion(mobsf_task)
         else:
             # Scan already complete, mobsf_task contains the report
             logger.info("Using existing scan results")
             mobsf_report = mobsf_task
+
+        ios = is_ios_report(mobsf_report)
+        appsec = mobsf_report.get("appsec") or {}
+        ios_findings = []
+        if ios:
+            ios_findings = mobsf_report.get("findings") or [
+                finding
+                for severity in ("high", "warning", "info", "secure", "hotspot")
+                for finding in appsec.get(severity, [])
+            ]
 
         self.add_feature_values("app_name", [mobsf_report.get("app_name", "")])
         self.add_feature_values("app_type", [mobsf_report.get("app_type", "")])
@@ -163,7 +172,7 @@ class AzulPluginMobSF(BinaryPlugin):
         )
 
         # Version information - platform specific
-        if is_ios_report(mobsf_report):
+        if ios:
             # iOS version handling
             self.add_feature_values("version_name", [mobsf_report.get("app_version", "")])
             self.add_feature_values("version_code", [mobsf_report.get("build", "")])
@@ -199,25 +208,20 @@ class AzulPluginMobSF(BinaryPlugin):
             exported = []
         self.add_feature_values("exported_activities", [a for a in exported if a])
 
-        # Extract permissions - platform specific
+        # Both report types include their permissions as a mapping.
         perm_details = []
-        if is_ios_report(mobsf_report):
-            # iOS permissions from findings
-            if "findings" in mobsf_report:
-                for finding in mobsf_report["findings"]:
-                    if finding.get("section") == "permissions":
-                        perm_details.append(finding["description"])
-        else:
-            # Android permissions
-            if "permissions" in mobsf_report:
-                for perm_name, perm_info in mobsf_report["permissions"].items():
-                    if isinstance(perm_info, dict):
-                        status = perm_info.get("status", "unknown")
-                        info = perm_info.get("info", "")
-                        desc = perm_info.get("description", "")
-                        perm_details.append(f"{perm_name} ({status}): {info} - {desc}")
-                    else:
-                        perm_details.append(perm_name)
+        for perm_name, perm_info in (mobsf_report.get("permissions") or {}).items():
+            if isinstance(perm_info, dict):
+                status = perm_info.get("status", "unknown")
+                info = perm_info.get("info") or perm_info.get("reason", "")
+                desc = perm_info.get("description", "")
+                perm_details.append(f"{perm_name} ({status}): {info} - {desc}")
+            else:
+                perm_details.append(perm_name)
+        if ios and not perm_details:
+            perm_details = [
+                finding["description"] for finding in ios_findings if finding.get("section") == "permissions"
+            ]
 
         if perm_details:
             self.add_feature_values("permissions", perm_details)
@@ -252,14 +256,12 @@ class AzulPluginMobSF(BinaryPlugin):
         # Extract manifest/info.plist analysis findings
         findings = []
 
-        if is_ios_report(mobsf_report):
-            # iOS findings
-            if "findings" in mobsf_report:
-                for finding in mobsf_report["findings"]:
-                    if finding.get("section") != "permissions":  # Skip permissions as they're handled separately
-                        findings.append(f"{finding.get('title', '')}: {finding.get('description', '')}")
-                if findings:
-                    self.add_feature_values("manifest_findings", findings)
+        if ios:
+            for finding in ios_findings:
+                if finding.get("section") != "permissions":
+                    findings.append(f"{finding.get('title', '')}: {finding.get('description', '')}")
+            if findings:
+                self.add_feature_values("manifest_findings", findings)
         else:
             # Android manifest findings
             if "manifest_analysis" in mobsf_report:
@@ -315,8 +317,9 @@ class AzulPluginMobSF(BinaryPlugin):
             self.add_feature_values("secrets", mobsf_report["secrets"])
 
         # Extract security score
-        if "security_score" in mobsf_report:
-            self.add_feature_values("security_score", [mobsf_report["security_score"]])
+        security_score = mobsf_report.get("security_score", appsec.get("security_score"))
+        if security_score is not None:
+            self.add_feature_values("security_score", [security_score])
 
         # Code analysis findings (Android static analysis)
         if "code_analysis" in mobsf_report:
